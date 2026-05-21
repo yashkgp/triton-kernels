@@ -19,6 +19,7 @@ def layernorm_kernel(
     x_ptr, w_ptr, b_ptr, out_ptr,
     x_row_stride, out_row_stride,
     n_cols,
+    eps,
     BLOCK_SIZE: tl.constexpr,
 ):
     row = tl.program_id(axis=0)
@@ -36,8 +37,9 @@ def layernorm_kernel(
     sq = tl.where(mask, centered * centered, 0.0)
     var = tl.sum(sq, axis=0) / n_cols
 
-    # naive: just sqrt the variance. fine for "normal" inputs.
-    inv_std = 1.0 / tl.sqrt(var)
+    # eps under the sqrt — handles flat rows (var = 0) without NaN-ing.
+    # rsqrt for one less op than 1/sqrt.
+    inv_std = tl.rsqrt(var + eps)
     y = centered * inv_std
 
     w = tl.load(w_ptr + col_offsets, mask=mask, other=0.0)
@@ -46,7 +48,7 @@ def layernorm_kernel(
     tl.store(out_row + col_offsets, y, mask=mask)
 
 
-def layernorm_triton(x, weight, bias):
+def layernorm_triton(x, weight, bias, eps=1e-5):
     assert TRITON_AVAILABLE, "triton not available on this machine"
     n_rows, n_cols = x.shape
     BLOCK_SIZE = triton.next_power_of_2(n_cols)
@@ -54,7 +56,8 @@ def layernorm_triton(x, weight, bias):
     layernorm_kernel[(n_rows,)](
         x, weight, bias, out,
         x.stride(0), out.stride(0),
-        n_cols, BLOCK_SIZE=BLOCK_SIZE,
+        n_cols, eps,
+        BLOCK_SIZE=BLOCK_SIZE,
     )
     return out
 
