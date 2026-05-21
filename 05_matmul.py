@@ -1,0 +1,91 @@
+"""
+Lesson 05: Blocked matmul
+
+Goal: C = A @ B for 2d tensors. M, N, K. each program computes a
+      BLOCK_M x BLOCK_N tile of C by looping over the K dimension
+      in chunks of BLOCK_K.
+
+This is the first time I have a 2d program grid and a K-loop inside
+the kernel. The pointer arithmetic is where my brain melts a bit.
+"""
+import torch
+from _compat import triton, tl, TRITON_AVAILABLE
+
+BLOCK_M = 64
+BLOCK_N = 64
+BLOCK_K = 32
+
+
+@triton.jit
+def matmul_kernel(
+    a_ptr, b_ptr, c_ptr,
+    M, N, K,
+    stride_am, stride_ak,
+    stride_bk, stride_bn,
+    stride_cm, stride_cn,
+    BLOCK_M: tl.constexpr, BLOCK_N: tl.constexpr, BLOCK_K: tl.constexpr,
+):
+    pid_m = tl.program_id(axis=0)
+    pid_n = tl.program_id(axis=1)
+
+    offs_am = pid_m * BLOCK_M + tl.arange(0, BLOCK_M)   # rows of A,C
+    offs_bn = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)   # cols of B,C
+    offs_k = tl.arange(0, BLOCK_K)
+
+    # ok pointer time. A is M x K. element A[i, k] lives at
+    #   a_ptr + i*stride_ak + k*stride_am
+    # ... right? row index goes with row-stride, col index with col-stride
+    a_ptrs = a_ptr + (offs_am[:, None] * stride_ak + offs_k[None, :] * stride_am)
+    b_ptrs = b_ptr + (offs_k[:, None] * stride_bk + offs_bn[None, :] * stride_bn)
+
+    acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
+    for k_start in range(0, K, BLOCK_K):
+        k_mask = (offs_k + k_start) < K
+        a = tl.load(a_ptrs, mask=(offs_am[:, None] < M) & k_mask[None, :], other=0.0)
+        b = tl.load(b_ptrs, mask=k_mask[:, None] & (offs_bn[None, :] < N), other=0.0)
+        acc += tl.dot(a, b)
+        a_ptrs += BLOCK_K * stride_am
+        b_ptrs += BLOCK_K * stride_bk
+
+    c_ptrs = c_ptr + offs_am[:, None] * stride_cm + offs_bn[None, :] * stride_cn
+    c_mask = (offs_am[:, None] < M) & (offs_bn[None, :] < N)
+    tl.store(c_ptrs, acc, mask=c_mask)
+
+
+def matmul_triton(a, b):
+    assert TRITON_AVAILABLE, "triton not available on this machine"
+    assert a.shape[1] == b.shape[0]
+    M, K = a.shape
+    _, N = b.shape
+    c = torch.empty((M, N), device=a.device, dtype=a.dtype)
+    grid = (triton.cdiv(M, BLOCK_M), triton.cdiv(N, BLOCK_N))
+    matmul_kernel[grid](
+        a, b, c,
+        M, N, K,
+        a.stride(0), a.stride(1),
+        b.stride(0), b.stride(1),
+        c.stride(0), c.stride(1),
+        BLOCK_M=BLOCK_M, BLOCK_N=BLOCK_N, BLOCK_K=BLOCK_K,
+    )
+    return c
+
+
+def matmul_torch(a, b):
+    return a @ b
+
+
+if __name__ == "__main__":
+    torch.manual_seed(4)
+    M, K, N = 128, 96, 192
+    a = torch.randn(M, K)
+    b = torch.randn(K, N)
+
+    expected = matmul_torch(a, b)
+    print(f"[ref] C[0,0] = {expected[0, 0].item():.4f}, shape = {tuple(expected.shape)}")
+
+    if TRITON_AVAILABLE:
+        got = matmul_triton(a, b)
+        assert torch.allclose(got, expected, atol=1e-3, rtol=1e-3)
+        print("[triton] matches reference ✓")
+    else:
+        print("[triton] not installed on this machine — kernel is read-only here.")
