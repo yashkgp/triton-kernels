@@ -31,13 +31,11 @@ def rmsnorm_kernel(
     out_row = out_ptr + row * out_row_stride
     x = tl.load(x_row + col_offsets, mask=mask, other=0.0)
 
-    # adapted from layernorm:
-    mean = tl.sum(x, axis=0) / n_cols
-    centered = x - mean
-    sq = tl.where(mask, centered * centered, 0.0)
+    # no mean subtraction — that's the whole point. just E[x^2].
+    sq = tl.where(mask, x * x, 0.0)
     msq = tl.sum(sq, axis=0) / n_cols
     inv_rms = tl.rsqrt(msq + eps)
-    y = centered * inv_rms
+    y = x * inv_rms
 
     w = tl.load(w_ptr + col_offsets, mask=mask, other=0.0)
     tl.store(out_row + col_offsets, y * w, mask=mask)
