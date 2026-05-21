@@ -21,8 +21,7 @@ def add_relu_kernel(x_ptr, y_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexpr)
     mask = offsets < n_elements
     x = tl.load(x_ptr + offsets, mask=mask)
     y = tl.load(y_ptr + offsets, mask=mask)
-    # relu then add. that's the same as add then relu... right?
-    z = tl.maximum(x, 0.0) + y
+    z = tl.maximum(x + y, 0.0)             # add first, THEN clamp
     tl.store(out_ptr + offsets, z, mask=mask)
 
 
