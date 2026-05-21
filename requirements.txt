@@ -1,0 +1,4 @@
+torch>=2.0
+numpy
+# triton has no macOS wheels, so skip it here.
+# on linux+cuda:  pip install triton
