@@ -26,8 +26,11 @@ def softmax_kernel(
     out_row_ptr = out_ptr + row * out_row_stride
 
     x = tl.load(x_row_ptr + col_offsets, mask=mask, other=-float("inf"))
-    # straight from the textbook definition:
-    numerator = tl.exp(x)
+    # subtract the row-max for numerical stability. exp(0) = 1, anything
+    # less is in (0, 1] — no chance of overflowing fp32.
+    x_max = tl.max(x, axis=0)
+    x_shifted = x - x_max
+    numerator = tl.exp(x_shifted)
     denominator = tl.sum(numerator, axis=0)
     softmax_out = numerator / denominator
     tl.store(out_row_ptr + col_offsets, softmax_out, mask=mask)
