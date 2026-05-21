@@ -21,14 +21,14 @@ def sum_kernel(x_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexpr):
     mask = offsets < n_elements
     x = tl.load(x_ptr + offsets, mask=mask, other=0.0)
     partial = tl.sum(x, axis=0)
-    # each program writes its partial sum to the single output slot.
-    # not sure if that's a problem — i guess it depends on order.
-    tl.store(out_ptr, partial)
+    # atomic add so all programs contribute. caller has to zero the
+    # output buffer first.
+    tl.atomic_add(out_ptr, partial)
 
 
 def sum_triton(x):
     assert TRITON_AVAILABLE, "triton not available on this machine"
-    out = torch.empty(1, device=x.device, dtype=x.dtype)
+    out = torch.zeros(1, device=x.device, dtype=x.dtype)   # MUST be zeroed
     n = x.numel()
     grid = (triton.cdiv(n, BLOCK_SIZE),)
     sum_kernel[grid](x, out, n, BLOCK_SIZE=BLOCK_SIZE)
