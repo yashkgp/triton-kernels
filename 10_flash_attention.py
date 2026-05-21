@@ -54,6 +54,9 @@ def flash_attn_fwd_kernel(
     q = tl.load(q_ptrs, mask=q_mask, other=0.0)
 
     # running stats
+    #   m_i starts at -inf so the very first iteration's rescale factor
+    #   alpha = exp(-inf - m_new) = 0 — which is exactly what we want, since
+    #   there are no prior contributions to keep.
     m_i = tl.zeros([BLOCK_M], dtype=tl.float32) - float("inf")
     l_i = tl.zeros([BLOCK_M], dtype=tl.float32)
     acc = tl.zeros([BLOCK_M, D_HEAD], dtype=tl.float32)
@@ -71,6 +74,8 @@ def flash_attn_fwd_kernel(
         # S = Q @ K^T  -> (BLOCK_M, BLOCK_N)
         s = tl.dot(q, tl.trans(k)) * sm_scale
         # mask out OOB columns so they don't influence the row max
+        # (and would later be added to p_sum). for causal attention,
+        # AND in the upper-triangular mask here too. left as a follow-up.
         s = tl.where(n_mask[None, :], s, -float("inf"))
 
         # update running max + rescale factor for the old stats
