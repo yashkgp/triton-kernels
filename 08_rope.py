@@ -42,11 +42,11 @@ def rope_kernel(
     half = head_dim // 2
     mask = half_offs < half
 
-    # interleaved pairs: (x[0], x[1]), (x[2], x[3]), ...
+    # halves layout (llama / hf): pair x[i] with x[half + i]
     x_row = x_ptr + row * x_row_stride
     out_row = out_ptr + row * out_row_stride
-    a = tl.load(x_row + 2 * half_offs, mask=mask)
-    b = tl.load(x_row + 2 * half_offs + 1, mask=mask)
+    a = tl.load(x_row + half_offs, mask=mask)             # first half
+    b = tl.load(x_row + half + half_offs, mask=mask)      # second half
 
     cos_v = tl.load(cos_ptr + row * ct_row_stride + half_offs, mask=mask)
     sin_v = tl.load(sin_ptr + row * ct_row_stride + half_offs, mask=mask)
@@ -54,8 +54,8 @@ def rope_kernel(
     a_new = a * cos_v - b * sin_v
     b_new = a * sin_v + b * cos_v
 
-    tl.store(out_row + 2 * half_offs, a_new, mask=mask)
-    tl.store(out_row + 2 * half_offs + 1, b_new, mask=mask)
+    tl.store(out_row + half_offs, a_new, mask=mask)
+    tl.store(out_row + half + half_offs, b_new, mask=mask)
 
 
 def rope_triton(x, cos, sin):
