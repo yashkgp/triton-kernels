@@ -4,7 +4,9 @@ Lesson 01: Vector addition
 Goal: get the basic triton pattern working — program_id, BLOCK_SIZE,
       tl.arange, tl.load, tl.store. add two 1d tensors elementwise.
 
-This is the hello-world. I'm going to try the obvious thing first.
+What I bumped into: the tail block. when n_elements isn't a multiple
+of BLOCK_SIZE, the last program reads past the end of the tensor. fix
+is a mask on both load and store.
 """
 import torch
 from _compat import triton, tl, TRITON_AVAILABLE
@@ -17,11 +19,10 @@ def vector_add_kernel(x_ptr, y_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexp
     pid = tl.program_id(axis=0)
     block_start = pid * BLOCK_SIZE
     offsets = block_start + tl.arange(0, BLOCK_SIZE)
-    # i'm testing with n_elements divisible by BLOCK_SIZE so the tail is
-    # exact. no mask needed for that, right?
-    x = tl.load(x_ptr + offsets)
-    y = tl.load(y_ptr + offsets)
-    tl.store(out_ptr + offsets, x + y)
+    mask = offsets < n_elements           # tail lanes get masked off
+    x = tl.load(x_ptr + offsets, mask=mask)
+    y = tl.load(y_ptr + offsets, mask=mask)
+    tl.store(out_ptr + offsets, x + y, mask=mask)
 
 
 def vector_add_triton(x, y):
@@ -40,8 +41,9 @@ def vector_add_torch(x, y):
 
 if __name__ == "__main__":
     torch.manual_seed(0)
-    # multiple of BLOCK_SIZE on purpose for now
-    n = 8192
+    # picked a size that's deliberately not a multiple of BLOCK_SIZE,
+    # so the mask actually gets exercised
+    n = 8765
     x = torch.randn(n)
     y = torch.randn(n)
 
