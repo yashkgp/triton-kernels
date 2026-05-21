@@ -7,6 +7,18 @@ Goal: C = A @ B for 2d tensors. M, N, K. each program computes a
 
 This is the first time I have a 2d program grid and a K-loop inside
 the kernel. The pointer arithmetic is where my brain melts a bit.
+
+Layout (row-major in memory):
+    A : (M, K)   stride_am=K, stride_ak=1
+    B : (K, N)   stride_bk=N, stride_bn=1
+    C : (M, N)   stride_cm=N, stride_cn=1
+
+Grid: (cdiv(M, BLOCK_M), cdiv(N, BLOCK_N)). each program owns one
+BLOCK_M x BLOCK_N tile of C and accumulates over the K dimension.
+
+Picked BLOCK_M=BLOCK_N=64, BLOCK_K=32 — fits comfortably in shared
+memory on most GPUs. real production code uses @triton.autotune to
+sweep over these; that's a later lesson.
 """
 import torch
 from _compat import triton, tl, TRITON_AVAILABLE
@@ -39,14 +51,18 @@ def matmul_kernel(
     a_ptrs = a_ptr + (offs_am[:, None] * stride_am + offs_k[None, :] * stride_ak)
     b_ptrs = b_ptr + (offs_k[:, None] * stride_bk + offs_bn[None, :] * stride_bn)
 
+    # accumulate in fp32 even if inputs are fp16/bf16 — losing precision
+    # in the K-reduction is the easiest way to ruin a matmul.
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
     for k_start in range(0, K, BLOCK_K):
         k_mask = (offs_k + k_start) < K
-        a = tl.load(a_ptrs, mask=(offs_am[:, None] < M) & k_mask[None, :], other=0.0)
-        b = tl.load(b_ptrs, mask=k_mask[:, None] & (offs_bn[None, :] < N), other=0.0)
+        a_mask = (offs_am[:, None] < M) & k_mask[None, :]
+        b_mask = k_mask[:, None] & (offs_bn[None, :] < N)
+        a = tl.load(a_ptrs, mask=a_mask, other=0.0)
+        b = tl.load(b_ptrs, mask=b_mask, other=0.0)
         acc += tl.dot(a, b)
-        a_ptrs += BLOCK_K * stride_ak       # advance along A's K axis
-        b_ptrs += BLOCK_K * stride_bk       # advance along B's K axis
+        a_ptrs += BLOCK_K * stride_ak       # walk A along K
+        b_ptrs += BLOCK_K * stride_bk       # walk B along K
 
     c_ptrs = c_ptr + offs_am[:, None] * stride_cm + offs_bn[None, :] * stride_cn
     c_mask = (offs_am[:, None] < M) & (offs_bn[None, :] < N)
