@@ -32,10 +32,11 @@ def matmul_kernel(
     offs_bn = pid_n * BLOCK_N + tl.arange(0, BLOCK_N)   # cols of B,C
     offs_k = tl.arange(0, BLOCK_K)
 
-    # ok pointer time. A is M x K. element A[i, k] lives at
-    #   a_ptr + i*stride_ak + k*stride_am
-    # ... right? row index goes with row-stride, col index with col-stride
-    a_ptrs = a_ptr + (offs_am[:, None] * stride_ak + offs_k[None, :] * stride_am)
+    # A is M x K row-major. A[i, k] lives at:
+    #   a_ptr + i * stride_am + k * stride_ak
+    # stride_am steps one row (= K for contiguous), stride_ak steps one col (= 1).
+    # ROW index pairs with ROW stride. say it again.
+    a_ptrs = a_ptr + (offs_am[:, None] * stride_am + offs_k[None, :] * stride_ak)
     b_ptrs = b_ptr + (offs_k[:, None] * stride_bk + offs_bn[None, :] * stride_bn)
 
     acc = tl.zeros((BLOCK_M, BLOCK_N), dtype=tl.float32)
@@ -44,8 +45,8 @@ def matmul_kernel(
         a = tl.load(a_ptrs, mask=(offs_am[:, None] < M) & k_mask[None, :], other=0.0)
         b = tl.load(b_ptrs, mask=k_mask[:, None] & (offs_bn[None, :] < N), other=0.0)
         acc += tl.dot(a, b)
-        a_ptrs += BLOCK_K * stride_am
-        b_ptrs += BLOCK_K * stride_bk
+        a_ptrs += BLOCK_K * stride_ak       # advance along A's K axis
+        b_ptrs += BLOCK_K * stride_bk       # advance along B's K axis
 
     c_ptrs = c_ptr + offs_am[:, None] * stride_cm + offs_bn[None, :] * stride_cn
     c_mask = (offs_am[:, None] < M) & (offs_bn[None, :] < N)
