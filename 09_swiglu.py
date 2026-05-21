@@ -28,8 +28,8 @@ def swiglu_kernel(gate_ptr, up_ptr, out_ptr, n_elements, BLOCK_SIZE: tl.constexp
     mask = offsets < n_elements
     g = tl.load(gate_ptr + offsets, mask=mask)
     u = tl.load(up_ptr + offsets, mask=mask)
-    # silu(g) * u, with silu(x) = x / (1 + exp(x))
-    silu_g = g / (1.0 + tl.exp(g))
+    # silu(x) = x * sigmoid(x) = x / (1 + exp(-x))   <-- negative!
+    silu_g = g / (1.0 + tl.exp(-g))
     out = silu_g * u
     tl.store(out_ptr + offsets, out, mask=mask)
 
