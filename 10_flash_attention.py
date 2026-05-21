@@ -73,18 +73,17 @@ def flash_attn_fwd_kernel(
         # mask out OOB columns so they don't influence the row max
         s = tl.where(n_mask[None, :], s, -float("inf"))
 
-        # update running max
+        # update running max + rescale factor for the old stats
         m_new = tl.maximum(m_i, tl.max(s, axis=1))
+        alpha = tl.exp(m_i - m_new)          # how much to shrink the old contributions
 
         # local softmax numerators against the new max
         p = tl.exp(s - m_new[:, None])
         p_sum = tl.sum(p, axis=1)
 
-        # bug: we updated m_i but didn't rescale the old acc and l_i.
-        # the contributions accumulated under the previous m_i are
-        # implicitly weighted by exp(-(m_new - m_i_prev)) too high.
-        l_i = l_i + p_sum
-        acc = acc + tl.dot(p.to(v.dtype), v)
+        # rescale running stats, THEN add the new block's contribution
+        l_i = alpha * l_i + p_sum
+        acc = alpha[:, None] * acc + tl.dot(p.to(v.dtype), v)
         m_i = m_new
 
     # normalize
