@@ -43,9 +43,19 @@ each file prints `[ref] ...` for the reference output and either `[triton]
 matches reference ✓` (linux+cuda) or `[triton] not installed on this machine
 — kernel is read-only here.` (mac).
 
-to actually execute the kernels: linux + cuda, or a cuda docker container on
-a linux host, or colab. paste the kernel into a notebook, give it inputs,
-run it.
+to actually *execute* the kernels on this mac — no gpu, no x86 emulation
+(triton ships an arm64 linux wheel) — build the container and run them in
+triton's cpu interpreter:
+
+```
+docker build -t triton-mac .
+docker run --rm -v "$PWD":/work -w /work triton-mac bash run_in_docker.sh
+```
+
+this runs every lesson with `TRITON_INTERPRET=1` and checks each kernel
+against its pytorch reference — all 10 pass. note the interpreter *runs* the
+kernels but doesn't *gpu-compile* them; real PTX/cubin needs an nvidia host
+(same image with `--gpus all`, or colab).
 
 ## curriculum
 
