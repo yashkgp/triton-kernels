@@ -9,7 +9,7 @@ Goal: reduce a 1d tensor to a single scalar. introduces tl.sum and the
 This is also my first kernel with a single-element output. interesting.
 """
 import torch
-from _compat import triton, tl, TRITON_AVAILABLE
+from _compat import triton, tl, TRITON_AVAILABLE, DEVICE
 
 BLOCK_SIZE = 1024
 
@@ -40,6 +40,7 @@ def sum_torch(x):
 
 
 if __name__ == "__main__":
+    torch.set_default_device(DEVICE)
     torch.manual_seed(2)
     n = 10_000
     x = torch.randn(n)
@@ -53,4 +54,4 @@ if __name__ == "__main__":
         assert torch.allclose(got, expected, atol=1e-3)
         print(f"[triton] sum = {got.item():.4f}  ✓")
     else:
-        print("[triton] not installed on this machine — kernel is read-only here.")
+        print("[triton] reference only — use CUDA or TRITON_INTERPRET=1 with Triton installed.")

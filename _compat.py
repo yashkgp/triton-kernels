@@ -12,10 +12,17 @@ through decorator. function bodies inside @triton.jit never execute locally
 TRITON_AVAILABLE.
 """
 
+import os
+
+import torch
+
+INTERPRET = os.environ.get("TRITON_INTERPRET") == "1"
+DEVICE = "cuda" if not INTERPRET and torch.cuda.is_available() else "cpu"
+
 try:
     import triton  # noqa: F401
     import triton.language as tl  # noqa: F401
-    TRITON_AVAILABLE = True
+    TRITON_AVAILABLE = INTERPRET or DEVICE == "cuda"
 except ImportError:
     TRITON_AVAILABLE = False
 

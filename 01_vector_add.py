@@ -9,7 +9,7 @@ of BLOCK_SIZE, the last program reads past the end of the tensor. fix
 is a mask on both load and store.
 """
 import torch
-from _compat import triton, tl, TRITON_AVAILABLE
+from _compat import triton, tl, TRITON_AVAILABLE, DEVICE
 
 BLOCK_SIZE = 1024
 
@@ -40,6 +40,7 @@ def vector_add_torch(x, y):
 
 
 if __name__ == "__main__":
+    torch.set_default_device(DEVICE)
     torch.manual_seed(0)
     # picked a size that's deliberately not a multiple of BLOCK_SIZE,
     # so the mask actually gets exercised
@@ -55,4 +56,4 @@ if __name__ == "__main__":
         assert torch.allclose(got, expected, atol=1e-6)
         print("[triton] matches reference ✓")
     else:
-        print("[triton] not installed on this machine — kernel is read-only here.")
+        print("[triton] reference only — use CUDA or TRITON_INTERPRET=1 with Triton installed.")

@@ -9,7 +9,7 @@ memory round-trip — without fusion you'd write the sum to a temporary
 buffer, then read it back to apply relu.
 """
 import torch
-from _compat import triton, tl, TRITON_AVAILABLE
+from _compat import triton, tl, TRITON_AVAILABLE, DEVICE
 
 BLOCK_SIZE = 1024
 
@@ -39,6 +39,7 @@ def add_relu_torch(x, y):
 
 
 if __name__ == "__main__":
+    torch.set_default_device(DEVICE)
     torch.manual_seed(1)
     n = 4096
     x = torch.randn(n)
@@ -52,4 +53,4 @@ if __name__ == "__main__":
         assert torch.allclose(got, expected, atol=1e-6)
         print("[triton] matches reference ✓")
     else:
-        print("[triton] not installed on this machine — kernel is read-only here.")
+        print("[triton] reference only — use CUDA or TRITON_INTERPRET=1 with Triton installed.")

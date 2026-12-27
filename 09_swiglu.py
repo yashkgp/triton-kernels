@@ -16,7 +16,7 @@ it up.
 """
 import torch
 import torch.nn.functional as F
-from _compat import triton, tl, TRITON_AVAILABLE
+from _compat import triton, tl, TRITON_AVAILABLE, DEVICE
 
 BLOCK_SIZE = 1024
 
@@ -49,6 +49,7 @@ def swiglu_torch(gate, up):
 
 
 if __name__ == "__main__":
+    torch.set_default_device(DEVICE)
     torch.manual_seed(8)
     gate = torch.randn(2, 4096)
     up = torch.randn(2, 4096)
@@ -61,4 +62,4 @@ if __name__ == "__main__":
         assert torch.allclose(got, expected, atol=1e-5)
         print("[triton] matches reference ✓")
     else:
-        print("[triton] not installed on this machine — kernel is read-only here.")
+        print("[triton] reference only — use CUDA or TRITON_INTERPRET=1 with Triton installed.")

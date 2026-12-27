@@ -1,32 +1,12 @@
 #!/usr/bin/env bash
-# Execute every lesson inside the container with Triton's CPU interpreter.
-# Each file's harness runs the real @triton.jit kernel and asserts it matches
-# the PyTorch reference (torch.allclose). Exit status per file = pass/fail.
-set -u
+# Run the lesson examples and edge cases in Triton's CPU interpreter.
+set -eu
+cd "$(dirname "$0")"
+export TRITON_INTERPRET=1
+python3 -c 'import triton, torch; print("triton", triton.__version__, "| torch", torch.__version__)'
 
-echo "== environment =="
-python3 -c "import triton, torch; print('triton', triton.__version__, '| torch', torch.__version__)"
-echo "TRITON_INTERPRET=${TRITON_INTERPRET:-unset}"
-echo
-
-pass=0
-fail=0
-failed_files=""
-
-for f in $(ls | grep -E '^[0-9]{2}_.*\.py$' | sort); do
-  echo "=================== $f ==================="
-  if TRITON_INTERPRET=1 python3 "$f"; then
-    echo ">>> $f: PASS"
-    pass=$((pass + 1))
-  else
-    echo ">>> $f: FAIL"
-    fail=$((fail + 1))
-    failed_files="$failed_files $f"
-  fi
-  echo
+for file in [0-9][0-9]_*.py; do
+  echo "== $file =="
+  python3 "$file"
 done
-
-echo "================ SUMMARY ================"
-echo "passed: $pass   failed: $fail"
-[ -n "$failed_files" ] && echo "failing:$failed_files"
-exit 0
+python3 -m unittest -v test_kernels

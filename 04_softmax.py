@@ -8,7 +8,7 @@ Goal: softmax over the last dim of a 2d tensor (rows). one program per
 Math: softmax(x_i) = exp(x_i) / sum_j exp(x_j)
 """
 import torch
-from _compat import triton, tl, TRITON_AVAILABLE
+from _compat import triton, tl, TRITON_AVAILABLE, DEVICE
 
 
 @triton.jit
@@ -54,6 +54,7 @@ def softmax_torch(x):
 
 
 if __name__ == "__main__":
+    torch.set_default_device(DEVICE)
     torch.manual_seed(3)
     # deliberately large logits so the unstable version would overflow
     x = torch.randn(8, 256) * 10
@@ -67,4 +68,4 @@ if __name__ == "__main__":
         assert torch.allclose(got, expected, atol=1e-5)
         print("[triton] matches reference ✓")
     else:
-        print("[triton] not installed on this machine — kernel is read-only here.")
+        print("[triton] reference only — use CUDA or TRITON_INTERPRET=1 with Triton installed.")

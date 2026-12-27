@@ -21,7 +21,7 @@ memory on most GPUs. real production code uses @triton.autotune to
 sweep over these; that's a later lesson.
 """
 import torch
-from _compat import triton, tl, TRITON_AVAILABLE
+from _compat import triton, tl, TRITON_AVAILABLE, DEVICE
 
 BLOCK_M = 64
 BLOCK_N = 64
@@ -60,7 +60,7 @@ def matmul_kernel(
         b_mask = k_mask[:, None] & (offs_bn[None, :] < N)
         a = tl.load(a_ptrs, mask=a_mask, other=0.0)
         b = tl.load(b_ptrs, mask=b_mask, other=0.0)
-        acc += tl.dot(a, b)
+        acc += tl.dot(a, b, input_precision="ieee")
         a_ptrs += BLOCK_K * stride_ak       # walk A along K
         b_ptrs += BLOCK_K * stride_bk       # walk B along K
 
@@ -92,6 +92,7 @@ def matmul_torch(a, b):
 
 
 if __name__ == "__main__":
+    torch.set_default_device(DEVICE)
     torch.manual_seed(4)
     M, K, N = 128, 96, 192
     a = torch.randn(M, K)
@@ -105,4 +106,4 @@ if __name__ == "__main__":
         assert torch.allclose(got, expected, atol=1e-3, rtol=1e-3)
         print("[triton] matches reference ✓")
     else:
-        print("[triton] not installed on this machine — kernel is read-only here.")
+        print("[triton] reference only — use CUDA or TRITON_INTERPRET=1 with Triton installed.")

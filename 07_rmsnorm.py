@@ -13,7 +13,7 @@ This is mostly layernorm-without-the-mean-step. I'll adapt my
 layernorm kernel.
 """
 import torch
-from _compat import triton, tl, TRITON_AVAILABLE
+from _compat import triton, tl, TRITON_AVAILABLE, DEVICE
 
 
 @triton.jit
@@ -62,6 +62,7 @@ def rmsnorm_torch(x, weight, eps=1e-6):
 
 
 if __name__ == "__main__":
+    torch.set_default_device(DEVICE)
     torch.manual_seed(6)
     n_rows, n_cols = 4, 512
     x = torch.randn(n_rows, n_cols)
@@ -75,4 +76,4 @@ if __name__ == "__main__":
         assert torch.allclose(got, expected, atol=1e-4)
         print("[triton] matches reference ✓")
     else:
-        print("[triton] not installed on this machine — kernel is read-only here.")
+        print("[triton] reference only — use CUDA or TRITON_INTERPRET=1 with Triton installed.")

@@ -18,7 +18,7 @@ These give DIFFERENT outputs from the same x. I want llama's convention
 because that's what the hf reference uses.
 """
 import torch
-from _compat import triton, tl, TRITON_AVAILABLE
+from _compat import triton, tl, TRITON_AVAILABLE, DEVICE
 
 
 def make_rope_tables(seq_len, head_dim, base=10000.0):
@@ -83,6 +83,7 @@ def rope_torch(x, cos, sin):
 
 
 if __name__ == "__main__":
+    torch.set_default_device(DEVICE)
     torch.manual_seed(7)
     seq_len, head_dim = 16, 64
     x = torch.randn(seq_len, head_dim)
@@ -97,4 +98,4 @@ if __name__ == "__main__":
         assert torch.allclose(got, expected, atol=1e-5)
         print("[triton] matches reference ✓")
     else:
-        print("[triton] not installed on this machine — kernel is read-only here.")
+        print("[triton] reference only — use CUDA or TRITON_INTERPRET=1 with Triton installed.")

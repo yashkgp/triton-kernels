@@ -1,5 +1,5 @@
 """
-Lesson 10: Flash Attention (forward, single-head, no causal mask)
+Lesson 10: Flash Attention (forward, single-head, optional causal mask)
 
 Goal: compute attention output O = softmax(Q @ K^T / sqrt(d)) @ V
       without ever materializing the full N x N attention matrix.
@@ -20,14 +20,14 @@ and l_i by that factor. Then we add the new block's contribution.
 At the end: O = acc / l_i.
 
 Shapes for this lesson: Q, K, V are (seq_len, head_dim). Single head,
-no batch, no mask. Just the algorithmic skeleton.
+no batch. With causal=True, row i can only attend to keys 0 through i.
 
 References: Dao et al., "FlashAttention" (2022). Triton's official
 attention tutorial is the gold-standard implementation; this is a
 stripped-down version for learning.
 """
 import torch
-from _compat import triton, tl, TRITON_AVAILABLE
+from _compat import triton, tl, TRITON_AVAILABLE, DEVICE
 
 
 @triton.jit
@@ -42,6 +42,7 @@ def flash_attn_fwd_kernel(
     BLOCK_M: tl.constexpr,
     BLOCK_N: tl.constexpr,
     D_HEAD: tl.constexpr,
+    CAUSAL: tl.constexpr,
 ):
     pid_m = tl.program_id(axis=0)
 
@@ -72,11 +73,13 @@ def flash_attn_fwd_kernel(
         v = tl.load(v_ptrs, mask=n_mask[:, None], other=0.0)
 
         # S = Q @ K^T  -> (BLOCK_M, BLOCK_N)
-        s = tl.dot(q, tl.trans(k)) * sm_scale
-        # mask out OOB columns so they don't influence the row max
-        # (and would later be added to p_sum). for causal attention,
-        # AND in the upper-triangular mask here too. left as a follow-up.
-        s = tl.where(n_mask[None, :], s, -float("inf"))
+        s = tl.dot(q, tl.trans(k), input_precision="ieee") * sm_scale
+        # Mask before the row max so future keys cannot affect either
+        # the softmax denominator or the rescaling of earlier tiles.
+        valid = n_mask[None, :]
+        if CAUSAL:
+            valid = valid & (n_offs[None, :] <= offs_m[:, None])
+        s = tl.where(valid, s, -float("inf"))
 
         # update running max + rescale factor for the old stats
         m_new = tl.maximum(m_i, tl.max(s, axis=1))
@@ -88,7 +91,7 @@ def flash_attn_fwd_kernel(
 
         # rescale running stats, THEN add the new block's contribution
         l_i = alpha * l_i + p_sum
-        acc = alpha[:, None] * acc + tl.dot(p.to(v.dtype), v)
+        acc = alpha[:, None] * acc + tl.dot(p.to(v.dtype), v, input_precision="ieee")
         m_i = m_new
 
     # normalize
@@ -97,7 +100,7 @@ def flash_attn_fwd_kernel(
     tl.store(o_ptrs, out, mask=q_mask)
 
 
-def flash_attn_triton(q, k, v, block_m=32, block_n=32):
+def flash_attn_triton(q, k, v, block_m=32, block_n=32, *, causal=False):
     assert TRITON_AVAILABLE, "triton not available on this machine"
     N, D = q.shape
     out = torch.empty_like(q)
@@ -110,20 +113,24 @@ def flash_attn_triton(q, k, v, block_m=32, block_n=32):
         v.stride(0), v.stride(1),
         out.stride(0), out.stride(1),
         N, D, sm_scale,
-        BLOCK_M=block_m, BLOCK_N=block_n, D_HEAD=D,
+        BLOCK_M=block_m, BLOCK_N=block_n, D_HEAD=D, CAUSAL=causal,
     )
     return out
 
 
-def flash_attn_torch(q, k, v):
+def flash_attn_torch(q, k, v, *, causal=False):
     """Reference: the materialized-matrix way, exactly what flash avoids."""
     sm_scale = 1.0 / (q.shape[-1] ** 0.5)
     scores = (q @ k.transpose(-2, -1)) * sm_scale
+    if causal:
+        future = torch.ones_like(scores, dtype=torch.bool).triu(1)
+        scores = scores.masked_fill(future, -float("inf"))
     weights = torch.softmax(scores, dim=-1)
     return weights @ v
 
 
 if __name__ == "__main__":
+    torch.set_default_device(DEVICE)
     torch.manual_seed(9)
     N, D = 64, 32          # small so the reference fits comfortably
     q = torch.randn(N, D)
@@ -139,4 +146,4 @@ if __name__ == "__main__":
         assert torch.allclose(got, expected, atol=1e-3, rtol=1e-3)
         print("[triton] matches reference ✓")
     else:
-        print("[triton] not installed on this machine — kernel is read-only here.")
+        print("[triton] reference only — use CUDA or TRITON_INTERPRET=1 with Triton installed.")
